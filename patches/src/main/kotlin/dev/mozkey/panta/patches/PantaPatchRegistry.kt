@@ -9,6 +9,7 @@ import dev.mozkey.panta.patches.engine.mozkeyEngineBridgePatch
 import dev.mozkey.panta.patches.engine.mozkeyNativeLibsResourcePatch
 import dev.mozkey.panta.patches.engine.mozkeySegmentStripPatch
 import dev.mozkey.panta.patches.engine.mozkeySoftCommitPatch
+import dev.mozkey.panta.patches.offline.pantaLocalhostResourcePatch
 import dev.mozkey.panta.patches.offline.pantaOfflineResourcePatch
 import dev.mozkey.panta.patches.settings.mozkeySettingsResourcePatch
 import dev.mozkey.panta.patches.theme.pantaGlassThemeResourcePatch
@@ -71,8 +72,27 @@ val pantaBrandingPatch = resourcePatch(
     dependsOn(pantaRebrandResourcePatch)
 }
 
+// Default on (mi's choice): the AI button talks to Tarkh on this tablet (127.0.0.1) only.
+// Cleartext HTTP is forbidden everywhere else. This is NOT a destination whitelist:
+// HTTPS egress by Gboard's own code cannot be blocked while the INTERNET permission
+// stays (see PantaLocalhostPatch.kt). Do not combine with Panta Offline Mode below,
+// which removes the permission and therefore also blocks the Tarkh button.
+val pantaLocalhostPatch = resourcePatch(
+    name = "Panta Tablet-Only AI (Tarkh)",
+    description = "AIボタンをタブレット内のTarkh（127.0.0.1）につなぎます。" +
+        "平文HTTPは127.0.0.1以外で禁止されます。ただし接続先そのものを" +
+        "127.0.0.1だけに制限する仕組みはAndroidに無く、HTTPSの通信までは" +
+        "止められません。完全オフライン（Panta Offline Mode）と同時には使えません。",
+    default = true,
+) {
+    compatibleWith(COMPATIBILITY_GBOARD)
+
+    dependsOn(pantaLocalhostResourcePatch)
+}
+
 // Off unless chosen (Morphe's Expert mode): voice typing, GIF search, language packs and the
 // in-app dictionary and model downloads stop working without the network.
+// NOTE: selecting this also disables the Tarkh AI button (localhost needs the permission).
 val pantaOfflinePatch = resourcePatch(
     name = "Panta Offline Mode",
     description = "インターネット権限を外し、キーボードがどのサーバーにも接続できないようにします。" +
@@ -89,5 +109,6 @@ internal val pantaPublishedPatches: Set<Patch<*>> = linkedSetOf(
     pantaMozkeyEnginePatch,
     pantaScienceThemePatch,
     pantaBrandingPatch,
+    pantaLocalhostPatch,
     pantaOfflinePatch,
 )

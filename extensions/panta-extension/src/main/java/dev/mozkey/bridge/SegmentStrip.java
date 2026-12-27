@@ -1850,6 +1850,23 @@ public final class SegmentStrip {
         rightColumn.setOrientation(LinearLayout.VERTICAL);
         rightColumn.setGravity(Gravity.CENTER);
         rightColumn.addView(kanaButton);
+        // AI button (Tarkh on this tablet): opens TarkhAiActivity with the open sentence.
+        TextView aiButton = new TextView(ctx);
+        aiButton.setText("AI");
+        aiButton.setGravity(android.view.Gravity.CENTER);
+        aiButton.setContentDescription("AI作成（タブレット内のTarkh）");
+        aiButton.setOnClickListener(x -> {
+            keyHaptic(x);
+            StringBuilder sb = new StringBuilder();
+            for (String[] seg : segments) sb.append(seg[0]);
+            android.content.Intent intent =
+                new android.content.Intent(ctx, TarkhAiActivity.class);
+            intent.putExtra(TarkhAiActivity.EXTRA_TEXT, sb.toString());
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+        });
+        rightColumn.addView(aiButton,
+            new LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 36)));
         plusView = new PlusView(ctx);
         plusView.setVisibility(View.GONE);
         plusView.setContentDescription("区切りを足す");

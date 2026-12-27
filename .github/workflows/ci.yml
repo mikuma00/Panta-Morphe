@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -34,15 +35,15 @@ jobs:
         run: |
           mkdir -p patches/src/main/resources/panta/libs/arm64-v8a patches/src/main/resources/panta/glide
           curl -fsSL -o patches/src/main/resources/panta/libs/arm64-v8a/libmozkey.so \
-            "https://github.com/${{ github.repository }}/releases/download/native-libs-v35/libmozkey.so"
+            "https://github.com/nanbeimerco/Panta-Morphe/releases/download/native-libs-v35/libmozkey.so"
           curl -fsSL -o patches/src/main/resources/panta/libs/arm64-v8a/libzenz.so \
-            "https://github.com/${{ github.repository }}/releases/download/native-libs-v15/libzenz.so"
+            "https://github.com/nanbeimerco/Panta-Morphe/releases/download/native-libs-v15/libzenz.so"
           curl -fsSL -o patches/src/main/resources/panta/libs/arm64-v8a/libsumire.so \
-            "https://github.com/${{ github.repository }}/releases/download/native-libs-v15/libsumire.so"
+            "https://github.com/nanbeimerco/Panta-Morphe/releases/download/native-libs-v15/libsumire.so"
           curl -fsSL -o patches/src/main/resources/panta/glide/sumire_glide_v1.sgm \
-            "https://github.com/${{ github.repository }}/releases/download/native-libs-v15/sumire_glide_v1.sgm"
+            "https://github.com/nanbeimerco/Panta-Morphe/releases/download/native-libs-v15/sumire_glide_v1.sgm"
           curl -fsSL -o patches/src/main/resources/panta/glide/sumire_kana_v1.slm \
-            "https://github.com/${{ github.repository }}/releases/download/native-libs-v15/sumire_kana_v1.slm"
+            "https://github.com/nanbeimerco/Panta-Morphe/releases/download/native-libs-v15/sumire_kana_v1.slm"
           echo "81b94e0bce671d1d80d6b2959d13d6d833a45355c7335355a3d8a4f695815ddf  patches/src/main/resources/panta/libs/arm64-v8a/libmozkey.so" | sha256sum -c -
           echo "f21fb20708f5d52dfa4aacc37d141422325611a48d6be8595ee8563588419c4f  patches/src/main/resources/panta/libs/arm64-v8a/libzenz.so" | sha256sum -c -
           echo "e9a285842fd2c02ca9d6e9ec53b71a0b58a65f53576c7525c077bddc20d1caf6  patches/src/main/resources/panta/libs/arm64-v8a/libsumire.so" | sha256sum -c -
@@ -59,3 +60,10 @@ jobs:
           ./gradlew :patches:buildAndroid --no-daemon
           VERSION=$(grep -E '^version\s*=' gradle.properties | cut -d'=' -f2 | tr -d ' \r')
           unzip -l "patches/build/libs/patches-${VERSION}.mpp" | grep -q "classes\.dex"
+
+      - name: Upload .mpp
+        uses: actions/upload-artifact@v4
+        with:
+          name: panta-morphe-mpp
+          path: patches/build/libs/*.mpp
+          if-no-files-found: error

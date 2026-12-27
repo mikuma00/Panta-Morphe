@@ -141,6 +141,30 @@ public final class SoftCommit extends InputConnectionWrapper {
         }
     }
 
+    /**
+     * Tarkh AI: replace the open sentence in the editor with [newText].
+     * Guarded: only acts when the text right before the cursor is exactly the
+     * sentence we wrote. The engine sentence is submitted first so typing after
+     * the replacement starts a fresh sentence. NOT verified on a real device yet;
+     * if this returns false the UI falls back to copy-and-paste.
+     */
+    static boolean replaceOpenSentence(String oldText, String newText) {
+        synchronized (LOCK) {
+            SoftCommit sc = current;
+            if (sc == null || sc.start < 0 || oldText == null || oldText.isEmpty()) return false;
+            if (!oldText.equals(sc.written)) return false;
+            CharSequence before = sc.target.getTextBeforeCursor(oldText.length(), 0);
+            if (before == null || !oldText.contentEquals(before)) return false;
+            MozkeyBridge.requestSubmit(true);
+            if (!sc.target.deleteSurroundingText(oldText.length(), 0)) return false;
+            if (!sc.target.commitText(newText, 1)) return false;
+            sc.written = newText;
+            sc.start = -1;
+            SegmentStrip.onSentenceClosed();
+            return true;
+        }
+    }
+
     public static int fixedCandEnd() {
         synchronized (LOCK) {
             return fixedCandEnd;
