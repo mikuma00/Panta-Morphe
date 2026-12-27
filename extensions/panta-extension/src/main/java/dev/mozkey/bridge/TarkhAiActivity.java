@@ -81,6 +81,13 @@ public final class TarkhAiActivity extends Activity {
         });
         root.addView(saveKey);
 
+        // Self-pairing: keys are per-client, so a key from another app is
+        // rejected. This button runs the same flow as the Tarkh Voice app.
+        Button pair = new Button(this);
+        pair.setText("Tarkhとペアリング");
+        pair.setOnClickListener(v -> startPairing(pair, keyField));
+        root.addView(pair);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         for (String[] action : TarkhAi.ACTIONS) {
@@ -136,6 +143,45 @@ public final class TarkhAiActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    private boolean pairing;
+
+    private void startPairing(Button pairButton, EditText keyField) {
+        if (pairing) return;
+        pairing = true;
+        pairButton.setEnabled(false);
+        status.setText("Tarkhへペアリングを申し込んでいます…");
+        worker.execute(() -> TarkhAi.pair(this, new TarkhAi.PairCallback() {
+            @Override
+            public void onCode(String code) {
+                runOnUiThread(() -> status.setText(
+                    "ペアリングコード: " + code
+                        + "\nTarkhを開いて、同じコードなら許可してください。"
+                        + "この画面は自動で待ちます。"));
+            }
+
+            @Override
+            public void onDone() {
+                runOnUiThread(() -> {
+                    pairing = false;
+                    pairButton.setEnabled(true);
+                    keyField.setHint("ペアリング鍵（設定済み。変える時だけ入力）");
+                    status.setText("ペアリングできました。校正などを試してください。");
+                    toast("ペアリングできました");
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    pairing = false;
+                    pairButton.setEnabled(true);
+                    status.setText("ペアリングできませんでした: " + message
+                        + "\nTarkhが起動してモデルが読み込まれているか確認してください。");
+                });
+            }
+        }));
     }
 
     private void run(String instruction) {
