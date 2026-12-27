@@ -57,7 +57,7 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          { ./gradlew :patches:test :patches:generatePatchesList --no-daemon && ./gradlew :patches:buildAndroid --no-daemon; } 2>&1 | tee build.log || { grep -E "FAILURE|What went wrong|error:|e: |Could not|401|403|denied|Unresolved|FAILED" -A2 build.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done; exit 1; }
+          { ./gradlew :patches:test :patches:generatePatchesList --no-daemon && ./gradlew :patches:buildAndroid --no-daemon; } 2>&1 | tee build.log || { tail -80 build.log | while IFS= read -r line; do echo "::error::$line"; done; exit 1; }
           VERSION=$(grep -E '^version\s*=' gradle.properties | cut -d'=' -f2 | tr -d ' \r')
           unzip -l "patches/build/libs/patches-${VERSION}.mpp" | grep -q "classes\.dex"
 
