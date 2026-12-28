@@ -54,6 +54,7 @@ final class GlassLayer extends View {
     }
 
     private final View gboard;
+    private Glide.Frame home;               // the IME window's wrapper; the layer may move out of it
     private final List<Key> keys = new ArrayList<>();
     private boolean stale = true, broken, fitted;  // fitted: FitKeyboard draws the keys
     private final Rect area = new Rect();   // the keyboard, in the layer
@@ -87,22 +88,28 @@ final class GlassLayer extends View {
         try {
             if (!Glass.supported()) return;
             GlassLayer l = new GlassLayer(f.getContext(), gboardView);
+            l.home = f;
             f.addView(l, 0, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             layer = l;
-            l.watch(f);
+            l.watch();
         } catch (Throwable t) {
             Log.e(TAG, "attach", t);
         }
     }
 
-    private void watch(Glide.Frame f) {
+    /**
+     * Follows the layer itself, not the home frame: floating, the keys can sit in a window of
+     * their own and the layer moves in under them (floatInto), so the pre-draw that keeps the
+     * glass under the keys has to come from whichever window the layer is in.
+     */
+    private void watch() {
         ViewTreeObserver.OnPreDrawListener draw = () -> {
             update();
             return true;
         };
         ViewTreeObserver.OnGlobalLayoutListener layout = () -> stale = true;
-        View.OnAttachStateChangeListener a = new View.OnAttachStateChangeListener() {
+        addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
                 v.getViewTreeObserver().addOnPreDrawListener(draw);
@@ -115,9 +122,61 @@ final class GlassLayer extends View {
                 v.getViewTreeObserver().removeOnPreDrawListener(draw);
                 v.getViewTreeObserver().removeOnGlobalLayoutListener(layout);
             }
-        };
-        f.addOnAttachStateChangeListener(a);
-        if (f.isAttachedToWindow()) a.onViewAttachedToWindow(f);
+        });
+        if (isAttachedToWindow()) {
+            getViewTreeObserver().addOnPreDrawListener(draw);
+            getViewTreeObserver().addOnGlobalLayoutListener(layout);
+        }
+    }
+
+    /** The keys float in a window of their own: the layer goes in under them, as the strip does. */
+    static void floatInto(ViewGroup host) {
+        GlassLayer l = layer;
+        if (l == null || host == null || l.getParent() == host) return;
+        try {
+            if (l.getParent() instanceof ViewGroup) ((ViewGroup) l.getParent()).removeView(l);
+            host.addView(l, 0, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            l.stale = true;
+            l.invalidate();
+            MozkeyBridge.trace("glass layer into floating window");
+        } catch (Throwable t) {
+            Log.e(TAG, "floatInto", t);
+        }
+    }
+
+    /** Docked again (or floating inside the IME window): the layer back under Gboard's view. */
+    static void floatHome() {
+        GlassLayer l = layer;
+        if (l == null || l.home == null || l.getParent() == l.home) return;
+        try {
+            if (l.getParent() instanceof ViewGroup) ((ViewGroup) l.getParent()).removeView(l);
+            l.home.addView(l, 0, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            l.stale = true;
+            l.invalidate();
+            MozkeyBridge.trace("glass layer back in IME window");
+        } catch (Throwable t) {
+            Log.e(TAG, "floatHome", t);
+        }
+    }
+
+    /** In a floating window of its own, away from the home frame. */
+    private boolean away() {
+        return getParent() != null && getParent() != home;
+    }
+
+    /** Where the keyboard is drawn, in the layer; null: not known (yet). */
+    private Rect areaNow() {
+        if (away()) {
+            Rect kb = SegmentStrip.floatKeyboardScreen();
+            if (kb == null) return null;
+            int[] me = new int[2];
+            getLocationOnScreen(me);
+            kb.offset(-me[0], -me[1]);
+            return kb;
+        }
+        return SegmentStrip.keyboardArea();
     }
 
     /** The glass look is on the keyboard shown. */
@@ -229,8 +288,9 @@ final class GlassLayer extends View {
 
     private void scan() {
         List<View> found = new ArrayList<>();
-        find(gboard, "SoftKeyView", found);
-        Rect kb = SegmentStrip.keyboardArea();
+        // Floating in its own window, the keys are that window's, not the IME view's.
+        find(away() ? (View) getParent() : gboard, "SoftKeyView", found);
+        Rect kb = areaNow();
         if (kb != null) area.set(kb);
         if (!area.isEmpty()) top = area.top;
         room = dp(130);
@@ -260,7 +320,7 @@ final class GlassLayer extends View {
         float first = Float.MAX_VALUE;
         StringBuilder b = new StringBuilder();
         // A page of symbols: they are keys to Gboard, but lie on the ground as emoji do.
-        boolean paged = page.find(gboard);
+        boolean paged = !away() && page.find(gboard);
         if (paged) found.clear();
         for (View v : found) {
             if (!where(v, r) || r.width() < dp(14) || r.height() < dp(24)) continue;
@@ -306,6 +366,7 @@ final class GlassLayer extends View {
         if (Glass.line((row > 0 ? row - dp(6) : top + dp(50)) - start())) SegmentStrip.reglass();
         corner = SegmentStrip.corner();
         String t = "glass keys=" + keys.size() + "/" + found.size() + " top=" + top + " size=" + getWidth() + "x" + getHeight()
+            + " area=" + area + " float=" + SegmentStrip.floating() + " away=" + away()
             + " corner=" + corner + " listed=" + listed + b;
         if (!t.equals(traced)) {
             traced = t;
@@ -397,7 +458,7 @@ final class GlassLayer extends View {
         if (broken) return;
         try {
             boolean glass = Glass.on(getContext());
-            mics(glass);
+            if (!away()) mics(glass);
             if (!glass) {
                 GlassFoot.off();
                 if (page.off()) invalidate();
@@ -413,8 +474,10 @@ final class GlassLayer extends View {
                 return;
             }
             foot();
-            if (getRootView() instanceof ViewGroup) GlassPane.look((ViewGroup) getRootView(), (View) getParent(), 0);
-            Rect kb = SegmentStrip.keyboardArea();
+            if (!away() && getRootView() instanceof ViewGroup) {
+                GlassPane.look((ViewGroup) getRootView(), (View) getParent(), 0);
+            }
+            Rect kb = areaNow();
             if (kb != null && !kb.equals(area)) stale = true;
             if (stale || listed > 0) {  // the list slides, and goes, without a new layout
                 boolean all = stale;

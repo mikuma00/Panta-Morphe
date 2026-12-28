@@ -48,7 +48,7 @@ public final class TarkhAiActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("AI作成（タブレット内のTarkh）");
+        title.setText("AI作成（タブレット内のTarkh） kuma-glass1");
         title.setTextSize(18);
         root.addView(title);
 
