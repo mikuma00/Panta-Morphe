@@ -430,8 +430,9 @@ public final class SegmentStrip {
     private static final java.util.Map<View, String> lastRows = new java.util.HashMap<>();
     private static String lastWindowsTrace = "";
 
+    /** Every window root of this process (the glass scans them for floating keys). */
     @SuppressWarnings("unchecked")
-    private static List<View> processRoots() {
+    static List<View> processRoots() {
         try {
             Class<?> g = Class.forName("android.view.WindowManagerGlobal");
             Object wmg = g.getMethod("getInstance").invoke(null);

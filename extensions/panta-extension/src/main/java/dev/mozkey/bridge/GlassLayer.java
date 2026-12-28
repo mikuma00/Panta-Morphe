@@ -78,6 +78,8 @@ final class GlassLayer extends View {
     private int cleared;
     private String sheetNames = "";
     private String diag = "まだ走査していません";
+    private boolean retryPending;           // floating keys not found yet: scan again shortly
+    private int retries;
 
     /** Last scan, for the AI screen's diagnostic line (no secrets in it). */
     static String diag() {
@@ -200,6 +202,7 @@ final class GlassLayer extends View {
     static void changed() {
         if (layer == null) return;
         layer.stale = true;
+        layer.retries = 0;
         layer.fitVersion = -1;
         layer.invalidate();
         FitKeyboard.redraw();
@@ -282,34 +285,102 @@ final class GlassLayer extends View {
         }
     }
 
-    /** Where [v] is drawn in the layer, inside its padding; false: not (wholly) there. */
+    /**
+     * Where [v] is drawn in the layer, inside its padding; false: not there. By screen
+     * coordinates, so it works when floating keys sit outside Gboard's own view, or in
+     * another window of the process altogether (kuma-glass3: the scan of Gboard's view
+     * alone found no keys at all while floating).
+     */
     private boolean where(View v, RectF out) {
+        if (!v.isAttachedToWindow() || !isAttachedToWindow()) return false;
         float l = v.getPaddingLeft(), t = v.getPaddingTop();
         float r = v.getWidth() - v.getPaddingRight(), b = v.getHeight() - v.getPaddingBottom();
         out.set(l, t, r, b);
-        Object o = v;
-        while (o instanceof View && o != getParent()) {
-            View w = (View) o;
+        View root = v;
+        for (View w = v; ; ) {
+            root = w;
+            if (!(w.getParent() instanceof View)) break;   // the window's root: its place is the screen offset below
             w.getMatrix().mapRect(out);
             out.offset(w.getLeft(), w.getTop());
-            o = w.getParent();
-            if (o instanceof View && o != getParent()) out.offset(-((View) o).getScrollX(), -((View) o).getScrollY());
+            View p = (View) w.getParent();
+            out.offset(-p.getScrollX(), -p.getScrollY());
+            w = p;
         }
-        return o == getParent() && out.right > 0 && out.left < getWidth();
+        int[] a = new int[2], me = new int[2];
+        root.getLocationOnScreen(a);
+        getLocationOnScreen(me);
+        out.offset(a[0] - me[0], a[1] - me[1]);
+        return out.right > 0 && out.left < getWidth() && out.bottom > 0 && out.top < getHeight();
+    }
+
+    /** How many [cls] are under [v], seen or not (diagnostic: hidden, or not there at all). */
+    private static int countAll(View v, String cls) {
+        int n = v.getClass().getSimpleName().equals(cls) ? 1 : 0;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) n += countAll(g.getChildAt(i), cls);
+        }
+        return n;
+    }
+
+    /** Floating but no keys found yet (their window may come later): scan again shortly. */
+    private void retryScan() {
+        if (retryPending || retries >= 50) return;
+        retryPending = true;
+        postDelayed(() -> {
+            retryPending = false;
+            retries++;
+            stale = true;
+            invalidate();
+        }, 400);
     }
 
     private void scan() {
+        boolean floating = SegmentStrip.floating();
+        // Floating, the keys are not under Gboard's own view (kuma-glass2 on device:
+        // float=true away=false area known, yet keys=0/0 from Gboard's view alone):
+        // they sit elsewhere in the IME window, or in another window of the process.
+        // Scan every window root then, and keep the keys that lie in the floating area.
+        List<View> roots = new ArrayList<>();
+        roots.add(away() ? (View) getParent() : gboard);
+        if (floating) {
+            for (View root : SegmentStrip.processRoots()) {
+                if (root == null || root.getVisibility() != VISIBLE) continue;
+                boolean seen = false;
+                for (View r0 : roots) if (r0 == root) seen = true;
+                if (!seen) roots.add(root);
+            }
+        }
         List<View> found = new ArrayList<>();
-        // Floating in its own window, the keys are that window's, not the IME view's.
-        find(away() ? (View) getParent() : gboard, "SoftKeyView", found);
+        java.util.Set<View> dedupe = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        StringBuilder rootInfo = new StringBuilder();
+        List<View> keyRoots = new ArrayList<>();
+        for (View root : roots) {
+            List<View> in = new ArrayList<>();
+            find(root, "SoftKeyView", in);
+            int added = 0;
+            for (View v : in) if (dedupe.add(v)) { found.add(v); added++; }
+            if (added > 0) keyRoots.add(root);
+            if (rootInfo.length() < 300) rootInfo.append(' ').append(root.getClass().getSimpleName())
+                .append(':').append(added).append('/').append(countAll(root, "SoftKeyView"));
+        }
+        int foundCount = found.size();
+        if (!floating || foundCount > 0) retries = 0;
         Rect kb = areaNow();
         if (kb != null) area.set(kb);
         if (!area.isEmpty()) top = area.top;
         room = dp(130);
-        if (SegmentStrip.floating() && !area.isEmpty()) clearSheets(); else restoreSheets();
+        if (floating && !area.isEmpty()) {
+            // Only windows that hold keys (plus Gboard's own view): never clear sheets
+            // in some other window that happens to overlap the floating area.
+            if (!keyRoots.contains(roots.get(0))) keyRoots.add(0, roots.get(0));
+            clearSheets(keyRoots);
+        } else restoreSheets();
         if (top < 0 || getHeight() <= top) {
-            diag = "float=" + SegmentStrip.floating() + " away=" + away() + " area=" + area
-                + " layer=" + getWidth() + "x" + getHeight() + " top=" + top + " cleared=" + cleared;
+            diag = "float=" + floating + " away=" + away() + " keys=0/" + foundCount + " area=" + area
+                + " layer=" + getWidth() + "x" + getHeight() + " top=" + top + " cleared=" + cleared
+                + " roots=" + roots.size() + rootInfo;
+            if (floating && foundCount == 0) retryScan();
             return;
         }
         // The picture goes on under the system's buttons.
@@ -337,15 +408,25 @@ final class GlassLayer extends View {
         float first = Float.MAX_VALUE;
         StringBuilder b = new StringBuilder();
         // A page of symbols: they are keys to Gboard, but lie on the ground as emoji do.
-        boolean paged = !away() && page.find(gboard);
+        boolean paged = !floating && !away() && page.find(gboard);
         if (paged) found.clear();
+        int small = 0, topEx = 0, outArea = 0, candEx = 0;
+        RectF near = new RectF(area);
+        near.inset(-dp(16), -dp(16));
         for (View v : found) {
-            if (!where(v, r) || r.width() < dp(14) || r.height() < dp(24)) continue;
-            if (r.top < top + dp(34)) continue;   // the top row: icons on the ground
+            if (!where(v, r) || r.width() < dp(14) || r.height() < dp(24)) { small++; continue; }
+            // Floating, only the keys inside the floating frame are the keyboard's
+            // (a docked layout may still lie elsewhere in some window).
+            if (floating && !area.isEmpty() && !RectF.intersects(r, near)) { outArea++; continue; }
+            // The top row: icons on the ground. Floating, the frame's top is the
+            // candidate row itself, so only a sliver is cut, not the first key row.
+            if (r.top < top + dp(floating ? 12 : 34)) { topEx++; continue; }
             tops.clear();
             findTagged(v, "for-candidate-key", tops);
             if (!tops.isEmpty()) {  // one of the list of candidates: a key to Gboard, but without a shape
-                if (r.top < area.bottom) listed++;
+                candEx++;
+                // Below the header row only: the candidate bar's own keys are not the opened list.
+                if (r.top < area.bottom && r.top > top + dp(60)) listed++;
                 continue;
             }
             Key k = null;
@@ -382,13 +463,15 @@ final class GlassLayer extends View {
         away = listed > 0 && row > 0 && first > row + dp(40);
         if (Glass.line((row > 0 ? row - dp(6) : top + dp(50)) - start())) SegmentStrip.reglass();
         corner = SegmentStrip.corner();
-        String t = "glass keys=" + keys.size() + "/" + found.size() + " top=" + top + " size=" + getWidth() + "x" + getHeight()
-            + " area=" + area + " float=" + SegmentStrip.floating() + " away=" + away()
+        String t = "glass keys=" + keys.size() + "/" + foundCount + " top=" + top + " size=" + getWidth() + "x" + getHeight()
+            + " area=" + area + " float=" + floating + " away=" + away()
             + " corner=" + corner + " listed=" + listed + " cleared=" + cleared + sheetNames + b;
-        diag = "float=" + SegmentStrip.floating() + " away=" + away()
-            + " keys=" + keys.size() + "/" + found.size() + " area=" + area
+        diag = "float=" + floating + " away=" + away()
+            + " keys=" + keys.size() + "/" + foundCount + " area=" + area
             + " layer=" + getWidth() + "x" + getHeight() + " top=" + top
             + " cleared=" + cleared + sheetNames
+            + " roots=" + roots.size() + rootInfo
+            + " small=" + small + " topEx=" + topEx + " out=" + outArea + " cand=" + candEx
             + (keys.isEmpty() ? "" : " firstKey=" + Math.round(keys.get(0).box.left) + ","
                 + Math.round(keys.get(0).box.top) + "+" + Math.round(keys.get(0).box.width())
                 + "x" + Math.round(keys.get(0).box.height()));
@@ -396,6 +479,7 @@ final class GlassLayer extends View {
             traced = t;
             MozkeyBridge.trace(t);
         }
+        if (floating && foundCount == 0) retryScan();
     }
 
     /**
@@ -403,22 +487,30 @@ final class GlassLayer extends View {
      * the keyboard's area that is not a key and not Panta's own, made clear while
      * floating. The docked areas are already clear by the glass theme.
      */
-    private void clearSheets() {
-        View root = away() ? (View) getParent() : gboard;
-        if (root == null) return;
+    private void clearSheets(List<View> roots) {
         cleared = 0;
         StringBuilder names = new StringBuilder();
         RectF r = new RectF();
+        java.util.Set<View> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         java.util.ArrayDeque<View> todo = new java.util.ArrayDeque<>();
-        todo.add(root);
+        for (View root : roots) {
+            if (root == null) continue;
+            // The window's own backdrop, for the diagnostic: if this stays opaque
+            // full-screen, clearing the frame's sheet alone will not show the glass.
+            Drawable bg = root.getBackground();
+            if (names.length() < 220) names.append(' ').append(root.getClass().getSimpleName())
+                .append("Bg=").append(bg == null ? "none" : bg.getClass().getSimpleName() + "/" + bg.getAlpha());
+            todo.add(root);
+        }
         while (!todo.isEmpty()) {
             View v = todo.poll();
+            if (!seen.add(v)) continue;
             if (v == this || v.getVisibility() != VISIBLE) continue;
             if (v instanceof ViewGroup) {
                 ViewGroup g = (ViewGroup) v;
                 for (int i = 0; i < g.getChildCount(); i++) todo.add(g.getChildAt(i));
             }
-            if (v == root || v.getClass().getName().startsWith("dev.mozkey")) continue;
+            if (roots.contains(v) || v.getClass().getName().startsWith("dev.mozkey")) continue;
             if (v.getClass().getSimpleName().equals("SoftKeyView")) continue;
             Drawable d = v.getBackground();
             if (d == null || d.getAlpha() == 0) continue;
