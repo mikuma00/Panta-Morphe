@@ -212,6 +212,9 @@ public final class GlassActivity extends Activity {
         head(list, "背景の画像");
         list.addView(pictures());
         sliders(list, Glass.PLACE);
+        note(list, () -> "背景の画像は、固定でもフローティングでもキーボードの大きさに合わせて表示されます。"
+            + "画像は伸ばさず、はみ出す部分を切り取ります。「左右の位置」と「上下の位置」で、"
+            + "切り取る場所を動かせます。もっと動かしたいときは「大きさ」を上げてください。");
         list.addView(remove = action("この画像を削除", LucideIcon.TRASH, this::askRemove));
         refreshers.add(() -> remove.setVisibility(GlassThemes.inUse(this) && Glass.isOwn(Glass.look(this).picture)
             ? View.VISIBLE : View.GONE));

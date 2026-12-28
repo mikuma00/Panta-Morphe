@@ -319,6 +319,7 @@ public final class SegmentStrip {
 
     /** Width of the floating keyboard the strip sits on, or 0 when the keyboard is docked. */
     private static int floatingWidth;
+    private static final Rect floatKb = new Rect();  // floating keys in the wrapper (touchable-region way)
     private static Rect lastStripArea;  // what the floating strip added to the touchable region
     private static String lastFloatTrace = "";
 
@@ -348,6 +349,7 @@ public final class SegmentStrip {
         boolean atBottom = keyboardTop >= loc[1] + wrapper.getHeight() - 2;
         watchRoots(atBottom && !floating);
         if (atBottom && !floating) {
+            floatKb.setEmpty();  // the keys are in a window of their own, if anywhere
             if (floatHost == wrapper.getRootView() && !floatArea.isEmpty()
                     && strip.getVisibility() == View.VISIBLE) {
                 if (insets.touchableInsets == InputMethodService.Insets.TOUCHABLE_INSETS_REGION) {
@@ -366,6 +368,7 @@ public final class SegmentStrip {
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) strip.getLayoutParams();
         if (!floating) {
             lastStripArea = null;
+            floatKb.setEmpty();
             if (floatingWidth != 0) {  // docked again
                 floatingWidth = 0;
                 lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -381,6 +384,14 @@ public final class SegmentStrip {
             lp.gravity = Gravity.TOP | Gravity.START;
             strip.setLayoutParams(lp);
             main.post(SegmentStrip::render);
+        }
+        // Where the keys float in the wrapper, for the glass under them: without this the
+        // glass kept the docked top and every floating key fell above its scan.
+        Rect inWrapper = new Rect(kb);
+        inWrapper.offset(-loc[0], -loc[1]);
+        if (!inWrapper.equals(floatKb)) {
+            floatKb.set(inWrapper);
+            GlassLayer.changed();
         }
         strip.setTranslationX(kb.left - loc[0]);
         if (kb.top - loc[1] != keyboardTopInView) {
@@ -419,8 +430,9 @@ public final class SegmentStrip {
     private static final java.util.Map<View, String> lastRows = new java.util.HashMap<>();
     private static String lastWindowsTrace = "";
 
+    /** Every window root of this process (the glass scans them for floating keys). */
     @SuppressWarnings("unchecked")
-    private static List<View> processRoots() {
+    static List<View> processRoots() {
         try {
             Class<?> g = Class.forName("android.view.WindowManagerGlobal");
             Object wmg = g.getMethod("getInstance").invoke(null);
@@ -498,6 +510,10 @@ public final class SegmentStrip {
             }
             // Full width: still the docked layout (before Gboard moves the keys), not floating.
             if (k == null || k.width() >= wrapper.getWidth() - 2) return;
+            // The glass goes in under the floating keys too, not only the strip over them.
+            if (root != wrapper.getRootView() && root instanceof ViewGroup) {
+                GlassLayer.floatInto((ViewGroup) root);
+            }
             // Placed again when the keys move, or when the strip's height changes (lines).
             if (root == floatHost && k.equals(floatSeen) && stripHeight == placedHeight) return;
             floatSeen.set(k);
@@ -514,6 +530,8 @@ public final class SegmentStrip {
             // The keys float inside the IME window: the strip stays in the wrapper, moved over
             // them, and the insets (fixInsets) make it touchable.
             restoreStrip();
+            GlassLayer.floatHome();
+            GlassLayer.changed();
             floatHost = host;
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) strip.getLayoutParams();
             if (lp.width != kb.width()) {
@@ -599,6 +617,9 @@ public final class SegmentStrip {
                 strip.setLayoutParams(lp);
                 strip.setTranslationX(0);
                 floatingWidth = 0;
+                floatKb.setEmpty();
+                GlassLayer.floatHome();
+                GlassLayer.changed();
                 main.post(SegmentStrip::render);
             }
             return;
@@ -609,7 +630,10 @@ public final class SegmentStrip {
         strip.setTranslationX(0);
         floatHost = null;
         floatSeen.setEmpty();
+        floatKb.setEmpty();
         floatingWidth = 0;
+        GlassLayer.floatHome();
+        GlassLayer.changed();
         main.post(SegmentStrip::render);
         MozkeyBridge.trace("strip back in IME window");
     }
@@ -742,15 +766,23 @@ public final class SegmentStrip {
     static Rect keyboardArea() {
         if (wrapper == null) return null;
         if (floating()) {
-            if (floatHost != wrapper.getRootView() || floatSeen.isEmpty()) return null;
-            int[] w = new int[2];
-            wrapper.getLocationOnScreen(w);
-            Rect r = new Rect(floatSeen);
-            r.offset(-w[0], -w[1]);
-            return r;
+            if (floatHost == wrapper.getRootView() && !floatSeen.isEmpty()) {
+                int[] w = new int[2];
+                wrapper.getLocationOnScreen(w);
+                Rect r = new Rect(floatSeen);
+                r.offset(-w[0], -w[1]);
+                return r;
+            }
+            // Floating inside the IME window, found from the touchable region.
+            return floatKb.isEmpty() ? null : new Rect(floatKb);
         }
         int top = glassTop >= 0 ? glassTop : keyboardTopInView;
         return top < 0 ? null : new Rect(0, top, wrapper.getWidth(), wrapper.getHeight());
+    }
+
+    /** Where the floating keys are on screen (their own window), or null. */
+    static Rect floatKeyboardScreen() {
+        return floatHost == null || floatSeen.isEmpty() ? null : new Rect(floatSeen);
     }
 
     /** The keyboard's upper corners, px (Expressive Look), or all of the floating one's. */
@@ -1850,6 +1882,23 @@ public final class SegmentStrip {
         rightColumn.setOrientation(LinearLayout.VERTICAL);
         rightColumn.setGravity(Gravity.CENTER);
         rightColumn.addView(kanaButton);
+        // AI button (Tarkh on this tablet): opens TarkhAiActivity with the open sentence.
+        TextView aiButton = new TextView(ctx);
+        aiButton.setText("AI");
+        aiButton.setGravity(android.view.Gravity.CENTER);
+        aiButton.setContentDescription("AI作成（タブレット内のTarkh）");
+        aiButton.setOnClickListener(x -> {
+            keyHaptic(x);
+            StringBuilder sb = new StringBuilder();
+            for (String[] seg : segments) sb.append(seg[0]);
+            android.content.Intent intent =
+                new android.content.Intent(ctx, TarkhAiActivity.class);
+            intent.putExtra(TarkhAiActivity.EXTRA_TEXT, sb.toString());
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(intent);
+        });
+        rightColumn.addView(aiButton,
+            new LinearLayout.LayoutParams(dp(ctx, 48), dp(ctx, 36)));
         plusView = new PlusView(ctx);
         plusView.setVisibility(View.GONE);
         plusView.setContentDescription("区切りを足す");

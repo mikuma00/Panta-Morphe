@@ -14,6 +14,7 @@ import org.w3c.dom.Element
 
 internal const val MOZKEY_SETTINGS_ACTIVITY_CLASS = "dev.mozkey.bridge.SettingsActivity"
 internal const val MOZKEY_TUTORIAL_ACTIVITY_CLASS = "dev.mozkey.bridge.TutorialActivity"
+internal const val TARKH_AI_ACTIVITY_CLASS = "dev.mozkey.bridge.TarkhAiActivity"
 private const val MOZKEY_TUTORIAL_TITLE = "使い方"
 internal const val FIT_ACTIVITY_CLASS = "dev.mozkey.bridge.FitActivity"
 internal const val GLASS_ACTIVITY_CLASS = "dev.mozkey.bridge.GlassActivity"
@@ -145,6 +146,7 @@ internal fun applyMozkeySettings(
 
     registerActivity(manifestDocument, application, MOZKEY_SETTINGS_ACTIVITY_CLASS, MOZKEY_SETTINGS_TITLE)
     registerActivity(manifestDocument, application, MOZKEY_TUTORIAL_ACTIVITY_CLASS, MOZKEY_TUTORIAL_TITLE)
+    registerActivity(manifestDocument, application, TARKH_AI_ACTIVITY_CLASS, "AI作成（Tarkh）")
 
     settingsDocuments.forEach { doc ->
         insertMozkeySettingsEntry(doc, packageName)

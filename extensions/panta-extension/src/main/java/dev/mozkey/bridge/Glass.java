@@ -427,7 +427,7 @@ final class Glass {
                 || was.mist != look.mist || was.lowMist != look.lowMist
                 || was.popMist != look.popMist || was.popBlur != look.popBlur) {
             version++;
-            if (sharp != null) make(ctx, width, height, scale);
+            if (sharp != null) make(ctx, wantW, wantH, scale);
         }
         GlassLayer.changed();
         if (was != null && was.fade != look.fade) SegmentStrip.reglass();
@@ -543,7 +543,8 @@ final class Glass {
 
     // ------------------------------------------------------------------ the picture behind this keyboard
 
-    private static int width, height;     // of the area the picture covers, px
+    private static int width, height;     // of the area the picture covers, px (the keyboard's, kuma-glass4)
+    private static int wantW, wantH;      // the size asked for last, while its picture is being made
     private static float scale = 1;       // px for one dp
     private static Bitmap sharp, soft;    // as it is, and as seen through the glass (smaller)
     private static Bitmap calm;           // blurred, under what lies on the ground itself
@@ -561,16 +562,23 @@ final class Glass {
     private static Bitmap cached;         // the picture as loaded (worker thread)
     private static int average = 0xFF808080;
 
-    /** The picture has to cover [w] x [h] px. Main thread. */
+    /**
+     * The picture has to cover [w] x [h] px: the keyboard's own size, docked and
+     * floating alike (kuma-glass4). Cover only, never stretched (draw scales
+     * uniformly and crops the rest). Main thread.
+     */
     static void size(Context ctx, int w, int h, float density) {
         if (w <= 0 || h <= 0 || w == width && h == height && made == version) return;
-        if (w != width || h != height) version++;
+        if (w != wantW || h != wantH) version++;
         make(ctx, w, h, density);
     }
 
     private static void make(Context ctx, int w, int h, float density) {
-        width = w;
-        height = h;
+        // width/height follow only when the new picture is ready: until then the
+        // old one is drawn at its own size, cropped or mirrored, never stretched
+        // to the new keyboard size while a resize is still being made.
+        wantW = w;
+        wantH = h;
         scale = density;
         if (making) return;  // taken up when the one under way is done
         making = true;
@@ -602,6 +610,8 @@ final class Glass {
             main.post(() -> {
                 making = false;
                 if (done != null && tinted != null) {
+                    width = w;
+                    height = h;
                     sharp = done[0];
                     soft = done[1];
                     calm = done[2];
@@ -621,7 +631,7 @@ final class Glass {
                     // The accent may be another than Gboard's theme has (it takes it up with the next field).
                     if (theme != null && l == look && v == version && on(app)) setTheme(app, theme);
                 }
-                if (v != version) make(app, width, height, scale);
+                if (v != version) make(app, wantW, wantH, scale);
             });
         });
     }

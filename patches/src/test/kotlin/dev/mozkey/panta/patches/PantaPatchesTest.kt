@@ -35,7 +35,7 @@ class PantaPatchesTest {
     fun `publishes Panta patches, all on but Offline Mode`() {
         val names = pantaPublishedPatches.map { it.name }.toSet()
         assertEquals(
-            setOf("Mozkey Japanese Engine", "Panta Science Theme", "Panta Branding", "Panta Offline Mode"),
+            setOf("Mozkey Japanese Engine", "Panta Science Theme", "Panta Branding", "Panta Tablet-Only AI (Tarkh)", "Panta Offline Mode"),
             names,
         )
         assertTrue(pantaPublishedPatches.filter { it.name != "Panta Offline Mode" }.all { it.default })
@@ -91,11 +91,12 @@ class PantaPatchesTest {
         applyMozkeySettings(manifest, listOf(settingsDoc, legacyDoc))
 
         val activities = manifest.getElementsByTagName("activity")
-        assertEquals(2, activities.length)
+        assertEquals(3, activities.length)
         val actEl = activities.item(0) as org.w3c.dom.Element
         val tutorial = activities.item(1) as org.w3c.dom.Element
         assertEquals(MOZKEY_TUTORIAL_ACTIVITY_CLASS, tutorial.getAttributeNS("http://schemas.android.com/apk/res/android", "name"))
         assertEquals(MOZKEY_SETTINGS_ACTIVITY_CLASS, actEl.getAttributeNS("http://schemas.android.com/apk/res/android", "name"))
+        assertEquals("dev.mozkey.bridge.TarkhAiActivity", (activities.item(2) as org.w3c.dom.Element).getAttributeNS("http://schemas.android.com/apk/res/android", "name"))
 
         listOf(settingsDoc, legacyDoc).forEach { doc ->
             val headers = doc.getElementsByTagName("com.google.android.libraries.inputmethod.settings.widget.HeaderPreference")
