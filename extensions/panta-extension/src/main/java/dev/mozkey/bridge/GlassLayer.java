@@ -58,7 +58,11 @@ final class GlassLayer extends View {
     private final List<Key> keys = new ArrayList<>();
     private boolean stale = true, broken, fitted;  // fitted: FitKeyboard draws the keys
     private final Rect area = new Rect();   // the keyboard, in the layer
-    private int top = -1, room;             // its top; the picture starts above it
+    private int top = -1;                   // its top
+    // The picture is fitted to the keyboard itself, docked and floating alike
+    // (kuma-glass4): its top-left in the layer, and its size is the area's.
+    // Cover only, never stretched: Glass.draw scales uniformly and crops.
+    private int picX, picY;
     private float corner;
     private long last;
     private float row;                      // the top of the first row of keys
@@ -248,12 +252,7 @@ final class GlassLayer extends View {
             v.getLocationOnScreen(a);
             l.getLocationOnScreen(b);
         }
-        return new float[] {a[0] - b[0], a[1] - b[1] - l.start()};
-    }
-
-    /** The picture's top in the layer. */
-    private int start() {
-        return Math.max(0, top - room);
+        return new float[] {a[0] - b[0] - l.picX, a[1] - b[1] - l.picY};
     }
 
     // ------------------------------------------------------------------ what Gboard shows
@@ -368,8 +367,11 @@ final class GlassLayer extends View {
         if (!floating || foundCount > 0) retries = 0;
         Rect kb = areaNow();
         if (kb != null) area.set(kb);
-        if (!area.isEmpty()) top = area.top;
-        room = dp(130);
+        if (!area.isEmpty()) {
+            top = area.top;
+            picX = area.left;
+            picY = area.top;
+        }
         if (floating && !area.isEmpty()) {
             // Only windows that hold keys (plus Gboard's own view): never clear sheets
             // in some other window that happens to overlap the floating area.
@@ -379,6 +381,7 @@ final class GlassLayer extends View {
         if (top < 0 || getHeight() <= top) {
             diag = "float=" + floating + " away=" + away() + " keys=0/" + foundCount + " area=" + area
                 + " layer=" + getWidth() + "x" + getHeight() + " top=" + top + " cleared=" + cleared
+                + " pic=" + area.width() + "x" + area.height() + "@" + picX + "," + picY
                 + " roots=" + roots.size() + rootInfo;
             if (floating && foundCount == 0) retryScan();
             return;
@@ -387,17 +390,10 @@ final class GlassLayer extends View {
         boolean docked = !SegmentStrip.floating();
         bar = docked ? GlassFoot.bar(getRootView()) : null;
         input = docked ? GlassFoot.input(gboard, 0) : null;
-        int deep = getHeight();
-        if (bar != null) {
-            int[] a = new int[2], me = new int[2];
-            bar.getLocationInWindow(a);
-            getLocationInWindow(me);
-            deep = Math.max(deep, a[1] - me[1] + bar.getHeight());
-            bar.invalidate();
-        }
+        if (bar != null) bar.invalidate();
         GlassFoot.redraw();
-        Glass.foot(footAt() - start());
-        Glass.size(getContext(), getWidth(), deep - start(), getResources().getDisplayMetrics().density);
+        Glass.foot(footAt() - picY);
+        Glass.size(getContext(), area.width(), area.height(), getResources().getDisplayMetrics().density);
         List<Key> was = new ArrayList<>(keys);
         keys.clear();
         RectF r = new RectF();
@@ -461,7 +457,7 @@ final class GlassLayer extends View {
         if (listed == 0 && keys.size() >= 8 && Math.abs(row - first) > dp(1)) row = first;
         firstTop = first;
         away = listed > 0 && row > 0 && first > row + dp(40);
-        if (Glass.line((row > 0 ? row - dp(6) : top + dp(50)) - start())) SegmentStrip.reglass();
+        if (Glass.line((row > 0 ? row - dp(6) : top + dp(50)) - picY)) SegmentStrip.reglass();
         corner = SegmentStrip.corner();
         String t = "glass keys=" + keys.size() + "/" + foundCount + " top=" + top + " size=" + getWidth() + "x" + getHeight()
             + " area=" + area + " float=" + floating + " away=" + away()
@@ -469,6 +465,8 @@ final class GlassLayer extends View {
         diag = "float=" + floating + " away=" + away()
             + " keys=" + keys.size() + "/" + foundCount + " area=" + area
             + " layer=" + getWidth() + "x" + getHeight() + " top=" + top
+            + " pic=" + area.width() + "x" + area.height() + "@" + picX + "," + picY
+            + " pos=" + Math.round(Glass.look(getContext()).x * 100) + "," + Math.round(Glass.look(getContext()).y * 100)
             + " cleared=" + cleared + sheetNames
             + " roots=" + roots.size() + rootInfo
             + " small=" + small + " topEx=" + topEx + " out=" + outArea + " cand=" + candEx
@@ -563,7 +561,7 @@ final class GlassLayer extends View {
     }
 
     private RectF onPicture(RectF r) {
-        return new RectF(r.left, r.top - start(), r.right, r.bottom - start());
+        return new RectF(r.left - picX, r.top - picY, r.right - picX, r.bottom - picY);
     }
 
     /** What the scan needs of the settings and of Gboard's keys. */
@@ -724,8 +722,8 @@ final class GlassLayer extends View {
                 ? open + (openTo - open) * (1 - (float) Math.exp(-dt * 13)) : openTo;
             boolean more = Math.abs(openTo - open) > .004f;
             if (!more) open = openTo;
-            Glass.ground(getContext(), c, shape, 0, -start(), open);
-            page.draw(c, 0, -start());
+            Glass.ground(getContext(), c, shape, -picX, -picY, open);
+            page.draw(c, -picX, -picY);
             if (!fitted && !away) for (Key k : keys) more |= key(c, k, dt);
             if (more || t < watch) postInvalidateOnAnimation();
         } catch (Throwable t) {
@@ -736,7 +734,7 @@ final class GlassLayer extends View {
     /** Draws one key's glass; true while it still moves. */
     private boolean key(Canvas c, Key k, float dt) {
         boolean more = move(k, dt, fx, fy);
-        Glass.piece(getContext(), c, k.piece, 0, -start());
+        Glass.piece(getContext(), c, k.piece, -picX, -picY);
         if (k.v.getTranslationX() != k.gx * .35f || k.v.getTranslationY() != k.gy * .35f) {  // the letter goes along
             k.v.setTranslationX(k.gx * .35f);
             k.v.setTranslationY(k.gy * .35f);
@@ -903,7 +901,7 @@ final class GlassLayer extends View {
         Key k = l.fit[i];
         float[] at = on(grid);
         float ox = at[0] + left, oy = at[1] + top;
-        boolean more = l.move(k, l.fitDt, l.fx - ox, l.fy - oy - l.start());
+        boolean more = l.move(k, l.fitDt, l.fx - ox, l.fy - oy - l.picY);
         Glass.Piece g = k.piece;
         // The shape itself is pulled: drawn larger, towards the finger.
         c.save();
