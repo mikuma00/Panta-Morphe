@@ -48,9 +48,17 @@ public final class TarkhAiActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("AI作成（タブレット内のTarkh） kuma-glass1");
+        title.setText("AI作成（タブレット内のTarkh） kuma-glass2");
         title.setTextSize(18);
         root.addView(title);
+
+        // Floating-glass diagnostic (last scan; no secrets): float/away, keys found,
+        // the keyboard area, and how many opaque sheets were cleared over the glass.
+        TextView diag = new TextView(this);
+        diag.setText("診断: " + GlassLayer.diag());
+        diag.setTextSize(12);
+        diag.setTextIsSelectable(true);
+        root.addView(diag);
 
         TextView source = new TextView(this);
         source.setText(sourceText.isEmpty() ? "（対象の文がありません）" : sourceText);

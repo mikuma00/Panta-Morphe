@@ -131,6 +131,11 @@ internal fun glassSheet(theme: GlassTheme): ByteArray = Pb().apply {
             ".keyboard-base-area", ".keyboard-body-area", ".keyboard-body-area.for-non-prime-body",
             ".keyboard-header-area", ".keyboard-header-area.for-expression-nav", ".keyboard-header-area.panel",
             ".keyboard-header-area.panel.v2", ".candidates-area", ".keyboard-title-frame", ".keyboard-title-frame.v2",
+            // The floating keyboard's frame, if it goes by these names (kuma-glass2; the
+            // runtime also clears its sheet, GlassLayer.clearSheets).
+            ".keyboard-base-area.for-floating", ".keyboard-body-area.for-floating",
+            ".keyboard-header-area.for-floating", ".candidates-area.for-floating",
+            ".keyboard-holder", ".keyboard-holder.for-floating", ".floating-keyboard",
             ".navbar-white-for-light",
             // The bar and the tabs under Gboard's pages of symbols; the picked one gets a lens (GlassPage).
             ".navbar.for-expression-footer", ".navbar.for-expression-footer.panel", ".navbar.for-expression-footer.panel.v2",

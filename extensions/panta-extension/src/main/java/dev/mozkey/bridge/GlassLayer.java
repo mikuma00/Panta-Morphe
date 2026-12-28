@@ -71,6 +71,18 @@ final class GlassLayer extends View {
     private float open, openTo;             // how far the blur has spread over the whole keyboard
     private float fx, fy;
     private String traced = "";
+    // Floating, Gboard's frame paints its own opaque sheet over the glass (the glass
+    // theme clears the docked areas, not the floating frame's): those backgrounds,
+    // made clear while floating and put back when docked. kuma-glass2.
+    private final java.util.Map<Drawable, Integer> sheets = new java.util.WeakHashMap<>();
+    private int cleared;
+    private String sheetNames = "";
+    private String diag = "まだ走査していません";
+
+    /** Last scan, for the AI screen's diagnostic line (no secrets in it). */
+    static String diag() {
+        return layer == null ? "ガラス層がありません" : layer.diag;
+    }
 
     private GlassLayer(Context c, View gboard) {
         super(c);
@@ -294,7 +306,12 @@ final class GlassLayer extends View {
         if (kb != null) area.set(kb);
         if (!area.isEmpty()) top = area.top;
         room = dp(130);
-        if (top < 0 || getHeight() <= top) return;
+        if (SegmentStrip.floating() && !area.isEmpty()) clearSheets(); else restoreSheets();
+        if (top < 0 || getHeight() <= top) {
+            diag = "float=" + SegmentStrip.floating() + " away=" + away() + " area=" + area
+                + " layer=" + getWidth() + "x" + getHeight() + " top=" + top + " cleared=" + cleared;
+            return;
+        }
         // The picture goes on under the system's buttons.
         boolean docked = !SegmentStrip.floating();
         bar = docked ? GlassFoot.bar(getRootView()) : null;
@@ -367,11 +384,68 @@ final class GlassLayer extends View {
         corner = SegmentStrip.corner();
         String t = "glass keys=" + keys.size() + "/" + found.size() + " top=" + top + " size=" + getWidth() + "x" + getHeight()
             + " area=" + area + " float=" + SegmentStrip.floating() + " away=" + away()
-            + " corner=" + corner + " listed=" + listed + b;
+            + " corner=" + corner + " listed=" + listed + " cleared=" + cleared + sheetNames + b;
+        diag = "float=" + SegmentStrip.floating() + " away=" + away()
+            + " keys=" + keys.size() + "/" + found.size() + " area=" + area
+            + " layer=" + getWidth() + "x" + getHeight() + " top=" + top
+            + " cleared=" + cleared + sheetNames
+            + (keys.isEmpty() ? "" : " firstKey=" + Math.round(keys.get(0).box.left) + ","
+                + Math.round(keys.get(0).box.top) + "+" + Math.round(keys.get(0).box.width())
+                + "x" + Math.round(keys.get(0).box.height()));
         if (!t.equals(traced)) {
             traced = t;
             MozkeyBridge.trace(t);
         }
+    }
+
+    /**
+     * The floating frame's own sheet, over the glass: any wide, tall background inside
+     * the keyboard's area that is not a key and not Panta's own, made clear while
+     * floating. The docked areas are already clear by the glass theme.
+     */
+    private void clearSheets() {
+        View root = away() ? (View) getParent() : gboard;
+        if (root == null) return;
+        cleared = 0;
+        StringBuilder names = new StringBuilder();
+        RectF r = new RectF();
+        java.util.ArrayDeque<View> todo = new java.util.ArrayDeque<>();
+        todo.add(root);
+        while (!todo.isEmpty()) {
+            View v = todo.poll();
+            if (v == this || v.getVisibility() != VISIBLE) continue;
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) todo.add(g.getChildAt(i));
+            }
+            if (v == root || v.getClass().getName().startsWith("dev.mozkey")) continue;
+            if (v.getClass().getSimpleName().equals("SoftKeyView")) continue;
+            Drawable d = v.getBackground();
+            if (d == null || d.getAlpha() == 0) continue;
+            if (!where(v, r)) continue;
+            if (r.width() < area.width() * .8f || r.height() < Math.max(dp(24), area.height() * .10f)) continue;
+            if (r.height() > area.height() * 1.6f) continue;   // a full-screen backdrop, not the frame
+            if (!RectF.intersects(r, new RectF(area))) continue;
+            if (!sheets.containsKey(d)) sheets.put(d, d.getAlpha());
+            d.mutate().setAlpha(0);
+            v.invalidate();
+            cleared++;
+            if (names.length() < 220) names.append(' ').append(v.getClass().getSimpleName())
+                .append('@').append(Math.round(r.left)).append(',').append(Math.round(r.top))
+                .append('+').append(Math.round(r.width())).append('x').append(Math.round(r.height()));
+        }
+        sheetNames = names.toString();
+    }
+
+    /** The floating frame's sheet back as it was (docked, or the glass off). */
+    private void restoreSheets() {
+        if (sheets.isEmpty()) { cleared = 0; sheetNames = ""; return; }
+        for (java.util.Map.Entry<Drawable, Integer> e : sheets.entrySet()) {
+            try { e.getKey().setAlpha(e.getValue()); } catch (Throwable ignored) {}
+        }
+        sheets.clear();
+        cleared = 0;
+        sheetNames = "";
     }
 
     /** Where the strip under the keyboard begins, in the layer; its end if there is none. */
@@ -460,6 +534,7 @@ final class GlassLayer extends View {
             boolean glass = Glass.on(getContext());
             if (!away()) mics(glass);
             if (!glass) {
+                restoreSheets();
                 GlassFoot.off();
                 if (page.off()) invalidate();
                 if (!keys.isEmpty()) {  // no longer: the keys go back to their places
@@ -522,6 +597,7 @@ final class GlassLayer extends View {
         Log.e(TAG, "layer", t);
         MozkeyBridge.trace("glass failed " + t);
         broken = true;
+        restoreSheets();
         keys.clear();
         postInvalidate();
     }
